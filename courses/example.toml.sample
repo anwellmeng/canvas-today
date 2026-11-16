@@ -26,3 +26,7 @@ keywords = ["homework", "hw"]
 title = "Midterm 1"
 date = 2026-11-19               # date, or datetime 2026-11-19T19:15:00 (local time)
 category = "Exams"
+
+[[extension]]                     # a deadline moved by an announcement (Canvas's date is out of date)
+title = "Midterm Project Report"  # matches feed titles containing this text
+due = 2026-11-12T22:00:00         # new due date and time (local)

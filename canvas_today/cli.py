@@ -10,13 +10,13 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from . import schedule
+from . import schedule, server
 from .config import Config, ConfigError, load_config
 from .feed import FeedError
-from .pipeline import Report, build_report
+from .pipeline import Report, build_report, set_done
 from .prioritize import group_by_tier
 from .render import render
-from .state import DoneStore, resolve_short_id
+from .state import DoneStore
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,6 +35,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="list course-file problems and unmatched items")
     s = sub.add_parser("schedule", help="run automatically every morning (launchd)")
     s.add_argument("--at", required=True, metavar="HH:MM")
+    s.add_argument("--weekdays", action="store_true", help="Monday to Friday only")
+    sub.add_parser("serve", help="run the page server in the foreground "
+                                 "(`today` starts it automatically)")
     sub.add_parser("unschedule", help="stop the automatic morning run")
     return p
 
@@ -65,27 +68,25 @@ def _cmd_default(cfg: Config, args, now: datetime) -> int:
     print(f"Page: {path}")
 
     if cfg.open_browser and not args.no_open:
-        webbrowser.open(path.as_uri())
+        page_url = server.ensure_running(cfg)
+        if page_url is None:
+            print(f"Ticking boxes on the page is unavailable: the page server could not use "
+                  f"port {cfg.port}. Set another `port` in config.toml, or see "
+                  f"{cfg.data_dir / 'server.log'}.")
+        webbrowser.open(page_url or path.as_uri())
     return 0
 
 
 def _cmd_mark(cfg: Config, args, now: datetime, undo: bool) -> int:
-    # The cached feed makes this instant; fetch only when there is no cache yet.
-    report = build_report(cfg, now, offline=cfg.cache_path.is_file())
-    store = DoneStore(cfg.done_path)
-    titles = {r.classified.item.uid: r.classified.item.title for r in report.ranked}
-    # Done overdue items drop off the page, but must stay reachable for `undo`.
-    uids = set(titles) | store.uids()
     status = 0
     for short in args.ids:
         try:
-            uid = resolve_short_id(short, uids)
+            title = set_done(cfg, now, short, done=not undo)
         except LookupError as e:
             print(e, file=sys.stderr)
             status = 1
             continue
-        store.unmark(uid) if undo else store.mark(uid, now)
-        print(f"{'Un-marked' if undo else 'Done'}: {titles.get(uid, uid)}")
+        print(f"{'Un-marked' if undo else 'Done'}: {title}")
     # Rebuild so the page reflects the change (no browser).
     _write_page(cfg, build_report(cfg, now, offline=cfg.cache_path.is_file()), now)
     return status
@@ -116,14 +117,26 @@ def _cmd_check(cfg: Config, args, now: datetime) -> int:
     return 0
 
 
+def _cmd_serve(cfg: Config) -> int:
+    try:
+        print(f"Serving {server.url(cfg.port)} (Ctrl-C to stop)", flush=True)
+        server.serve(cfg.root, cfg.port)
+    except OSError as e:
+        print(f"Can't listen on port {cfg.port}: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def _cmd_schedule(args, root: Path) -> int:
     try:
         hour, minute = schedule.parse_time(args.at)
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
-    path = schedule.install(root, hour, minute)
-    print(f"Scheduled daily at {hour:02d}:{minute:02d}. Wrote {path}")
+    path = schedule.install(root, hour, minute, weekdays_only=args.weekdays)
+    print(f"Scheduled {'weekdays' if args.weekdays else 'daily'} at {hour:02d}:{minute:02d}. Wrote {path}")
     print("Check it with: launchctl print gui/$(id -u)/" + schedule.LABEL)
     print(f"Output goes to {root / 'data' / 'launchd.log'}")
     return 0
@@ -146,6 +159,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "unschedule":
             return _cmd_unschedule()
         cfg = load_config(root)
+        if args.command == "serve":
+            return _cmd_serve(cfg)
         now = datetime.now(cfg.timezone)
         if args.command in ("done", "undo"):
             return _cmd_mark(cfg, args, now, undo=args.command == "undo")

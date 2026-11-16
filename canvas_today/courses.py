@@ -44,6 +44,13 @@ class SyllabusEvent:
 
 
 @dataclass(frozen=True)
+class Extension:
+    """A deadline moved by an announcement; matches feed items by title substring."""
+    title: str
+    when: datetime  # naive local time unless it carries an offset
+
+
+@dataclass(frozen=True)
 class Course:
     code: str
     name: str
@@ -52,6 +59,7 @@ class Course:
     thresholds: dict[str, float] = field(default_factory=dict)
     categories: tuple[Category, ...] = ()
     events: tuple[SyllabusEvent, ...] = ()
+    extensions: tuple[Extension, ...] = ()
 
     def category_named(self, name: str | None) -> Category | None:
         return next((c for c in self.categories if c.name == name), None)
@@ -137,8 +145,18 @@ def _parse_course(raw: dict, problems: list[str], fname: str) -> Course | None:
             cat = None
         events.append(SyllabusEvent(title, when, cat))
 
+    extensions: list[Extension] = []
+    for i, e in enumerate(raw.get("extension", []), 1):
+        title, when = e.get("title"), e.get("due")
+        if not isinstance(title, str) or not title:
+            bad(f"extension #{i} is missing 'title'")
+        elif not isinstance(when, datetime):
+            bad(f"extension {title!r}: 'due' must be a TOML datetime, e.g. 2026-11-11T22:00:00")
+        else:
+            extensions.append(Extension(title, when))
+
     return Course(code.strip(), name.strip(), tuple(match), raw.get("color"),
-                  thresholds, tuple(categories), tuple(events))
+                  thresholds, tuple(categories), tuple(events), tuple(extensions))
 
 
 def load_courses(courses_dir: Path, tz: ZoneInfo) -> tuple[list[Course], list[str]]:
@@ -183,3 +201,19 @@ def syllabus_items(course: Course, tz: ZoneInfo) -> list[Item]:
         uid = f"syllabus-{_slug(course.code)}-{_slug(ev.title)}-{due:%Y%m%d}"
         items.append(Item(uid, ev.title, course.code, due, all_day, None, "syllabus", "assignment"))
     return items
+
+
+def apply_extensions(classified: list, tz: ZoneInfo) -> list:
+    """Move the due date of feed items named by a course's `[[extension]]` blocks."""
+    from dataclasses import replace
+
+    out = []
+    for c in classified:
+        if c.course is not None and c.item.source == "feed":
+            for ext in c.course.extensions:
+                if ext.title.lower() in c.item.title.lower():
+                    due = ext.when.astimezone(tz) if ext.when.tzinfo else ext.when.replace(tzinfo=tz)
+                    c = replace(c, item=replace(c.item, due=due, all_day=False, extended=True))
+                    break
+        out.append(c)
+    return out

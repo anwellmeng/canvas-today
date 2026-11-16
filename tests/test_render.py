@@ -39,6 +39,39 @@ class RenderTests(unittest.TestCase):
             self.assertIn(f"<code>{r.short_id}</code>", page)
         self.assertNotIn("Not refreshed from Canvas", page)
 
+    def test_static_page_has_no_checkboxes_or_token(self):
+        page = render(self.report(), NOW)
+        for needle in ('type="checkbox"', 'name="token"', 'id="toast"'):
+            self.assertNotIn(needle, page)
+        self.assertEqual(page, render(self.report(), NOW, token=None))
+
+    def test_interactive_page_has_checkbox_per_row_token_and_script(self):
+        report = self.report()
+        first = report.ranked[0]
+        marked = [replace(r, done=True) if r is first else r for r in report.ranked]
+        page = render(replace(report, ranked=marked), NOW, token="tok_123")
+        self.assertIn('<meta name="token" content="tok_123">', page)
+        self.assertEqual(page.count('class="check"'), len(marked))
+        for r in marked:
+            box = next(b for b in page.split("<input ")[1:]
+                       if f'data-id="{r.short_id}"' in b).split(">")[0]
+            self.assertEqual(" checked" in box, r.done, r.short_id)
+        self.assertEqual(page.count("<script>"), 1)
+        self.assertIn('id="toast"', page)
+        self.assertIn("Tick a box", page)
+        self.assertIn("<code>today done", page)
+        # the toast sits outside <main>
+        self.assertGreater(page.index('id="toast"'), page.index("</main>"))
+        # every row's checkbox is the first child of its <li>
+        self.assertEqual(page.count('<li class="row'), page.count('"><input type="checkbox"'))
+
+    def test_interactive_title_is_escaped_in_aria_label(self):
+        report = self.report()
+        report.ranked.append(_ranked('Read "ch" <b>1</b>', "evil3"))
+        page = render(report, NOW, token="t")
+        self.assertIn('aria-label="Mark done: Read &quot;ch&quot; &lt;b&gt;1&lt;/b&gt;"', page)
+        self.assertNotIn("<b>1</b>", page)
+
     def test_stale_notice(self):
         report = self.report()
         report.stale, report.cache_time = True, NOW

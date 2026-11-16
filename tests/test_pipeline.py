@@ -6,7 +6,8 @@ from pathlib import Path
 
 from canvas_today.config import load_config
 from canvas_today.feed import FeedError
-from canvas_today.pipeline import build_report
+from canvas_today.pipeline import build_report, set_done
+from canvas_today.state import DoneStore, short_id
 from canvas_today.prioritize import Tier
 
 from .helpers import NOW, make_root
@@ -62,3 +63,28 @@ class BuildReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SetDoneTests(unittest.TestCase):
+    HW3 = "event-assignment-1001"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cfg = load_config(make_root(Path(tmp.name)))
+
+    def test_mark_and_unmark_return_title(self):
+        self.assertEqual(set_done(self.cfg, NOW, short_id(self.HW3), True), "Homework 3")
+        self.assertIn(self.HW3, DoneStore(self.cfg.done_path).uids())
+        self.assertEqual(set_done(self.cfg, NOW, short_id(self.HW3).upper(), False), "Homework 3")
+        self.assertNotIn(self.HW3, DoneStore(self.cfg.done_path).uids())
+
+    def test_unknown_id_raises_and_writes_nothing(self):
+        with self.assertRaises(LookupError):
+            set_done(self.cfg, NOW, "zzzz", True)
+        self.assertFalse(self.cfg.done_path.exists())
+
+    def test_done_item_missing_from_page_can_still_be_undone(self):
+        DoneStore(self.cfg.done_path).mark("gone-uid", NOW)
+        self.assertEqual(set_done(self.cfg, NOW, short_id("gone-uid"), False), "gone-uid")
+        self.assertEqual(DoneStore(self.cfg.done_path).uids(), set())
