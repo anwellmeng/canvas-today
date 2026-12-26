@@ -1,4 +1,4 @@
-"""Render a Report as one self-contained HTML page (inline CSS, no scripts)."""
+"""Render a Report as one self-contained HTML page (inline CSS; a script only when interactive)."""
 
 from __future__ import annotations
 
@@ -67,6 +67,77 @@ footer p { margin: 4px 0; }
 }
 """
 
+# Added only to the interactive page. The checkbox is the row's first flex item; the smaller
+# .main basis keeps it on the same line as the title on narrow screens.
+INTERACTIVE_CSS = """
+:root { color-scheme: light dark; }
+.check { flex: 0 0 auto; width: 1.1rem; height: 1.1rem; margin: 0.2rem 0 0;
+  accent-color: var(--text); cursor: pointer; }
+.check ~ .main { flex-basis: 12rem; }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+  max-width: calc(100% - 32px); display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px; border-radius: 8px; background: var(--text); color: var(--bg);
+  font-size: 0.9rem; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3); }
+#toast[hidden] { display: none; }
+#toast span { overflow-wrap: anywhere; }
+#toast button { font: inherit; font-weight: 650; background: none; border: 0; padding: 0;
+  color: inherit; text-decoration: underline; cursor: pointer; }
+#toast button[hidden] { display: none; }
+"""
+
+# A constant: nothing from Python or the feed is ever interpolated into it.
+SCRIPT = """
+(function () {
+  var FALLBACK = "Can't reach canvas-today. Run `today` again to reconnect.";
+  var token = document.querySelector('meta[name="token"]').content;
+  var toast = document.getElementById("toast");
+  var text = toast.querySelector("span");
+  var undo = toast.querySelector("button");
+  var timer;
+
+  function show(message, undoId) {
+    text.textContent = message;
+    undo.hidden = !undoId;
+    undo.disabled = false;
+    undo.dataset.id = undoId || "";
+    toast.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(function () { toast.hidden = true; }, 8000);
+  }
+
+  function mark(id, done, box) {
+    if (box) box.disabled = true;
+    return fetch("/mark", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Token": token },
+      body: JSON.stringify({ id: id, done: done })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok || typeof data.page !== "string") throw { server: data.error || "" };
+        var next = new DOMParser().parseFromString(data.page, "text/html").querySelector("main");
+        if (!next) throw { server: "" };
+        document.querySelector("main").replaceWith(document.adoptNode(next));
+        show((done ? "Done: " : "Un-marked: ") + data.title, done ? id : null);
+      });
+    }).catch(function (err) {
+      if (box) { box.checked = !done; box.disabled = false; }
+      show((err && err.server) || FALLBACK, null);
+    });
+  }
+
+  document.addEventListener("change", function (event) {
+    var box = event.target;
+    if (box.classList && box.classList.contains("check")) {
+      mark(box.dataset.id, box.checked, box);
+    }
+  });
+  undo.addEventListener("click", function () {
+    undo.disabled = true;
+    mark(undo.dataset.id, false, null);
+  });
+})();
+"""
+
 
 def _fmt_num(x: float) -> str:
     return f"{x:.1f}".rstrip("0").rstrip(".")
@@ -101,7 +172,7 @@ def _dot(color: str | None) -> str:
     return f'<span class="dot"{style}></span>'
 
 
-def _row(r: Ranked, now: datetime) -> str:
+def _row(r: Ranked, now: datetime, interactive: bool = False) -> str:
     c = r.classified
     item = c.item
     classes = ["row"]
@@ -122,12 +193,18 @@ def _row(r: Ranked, now: datetime) -> str:
         meta.append(c.kind.capitalize())
     if r.tier in (Tier.PREPARE, Tier.HORIZON):
         meta.append(f'<span class="chip">in {r.days_until} days</span>')
+    if item.extended:
+        meta.append('<span class="chip">extended</span>')
     meta.append(f"<code>{escape(r.short_id)}</code>")
 
     weight = ""
     if c.weight is not None:
         weight = f'<span class="weight">{_fmt_num(c.weight)}% of grade</span>'
-    return (f'<li class="{" ".join(classes)}"><div class="main">'
+    box = ""
+    if interactive:
+        box = (f'<input type="checkbox" class="check" data-id="{escape(r.short_id)}" '
+               f'aria-label="Mark done: {escape(item.title)}"{" checked" if r.done else ""}>')
+    return (f'<li class="{" ".join(classes)}">{box}<div class="main">'
             f'<div class="title">{title}</div>'
             f'<div class="meta">{" · ".join(meta)}</div></div>'
             f'<div class="when"><span>{escape(_friendly_due(r, now))}</span>{weight}</div></li>')
@@ -178,7 +255,13 @@ def _legend(report: Report) -> str:
     return f'<div class="legend">{"".join(lines)}</div>' if lines else ""
 
 
-def render(report: Report, now: datetime) -> str:
+def render(report: Report, now: datetime, token: str | None = None) -> str:
+    interactive = token is not None
+    meta_token = f'<meta name="token" content="{escape(token)}">\n' if interactive else ""
+    hint = "<p>Tick a box to mark an item done.</p>\n" if interactive else ""
+    toast = ('<div id="toast" role="status" hidden><span></span>'
+             f'<button type="button">Undo</button></div>\n<script>{SCRIPT}</script>\n'
+             if interactive else "")
     sections = []
     for tier, rows in group_by_tier(report.ranked).items():
         rows = sorted(rows, key=lambda r: r.done)  # stable: done items sink to the bottom
@@ -186,7 +269,7 @@ def render(report: Report, now: datetime) -> str:
         sections.append(
             f'<section{urgent}><h2>{escape(tier.label)} '
             f'<span class="count">{len(rows)}</span></h2>'
-            f'<ul>{"".join(_row(r, now) for r in rows)}</ul></section>')
+            f'<ul>{"".join(_row(r, now, interactive) for r in rows)}</ul></section>')
 
     generated = report.generated
     return f"""<!doctype html>
@@ -195,7 +278,7 @@ def render(report: Report, now: datetime) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Today · {escape(_day(now))}</title>
-<style>{CSS}</style>
+{meta_token}<style>{CSS}{INTERACTIVE_CSS if interactive else ""}</style>
 </head>
 <body>
 <main>
@@ -208,9 +291,9 @@ def render(report: Report, now: datetime) -> str:
 <footer>
 {_legend(report)}
 <p>Generated {escape(_day(generated))}, {escape(_clock(generated))}</p>
-<p><code>today done &lt;id&gt;</code> · <code>today undo &lt;id&gt;</code> · <code>today check</code></p>
+{hint}<p><code>today done &lt;id&gt;</code> · <code>today undo &lt;id&gt;</code> · <code>today check</code></p>
 </footer>
 </main>
-</body>
+{toast}</body>
 </html>
 """

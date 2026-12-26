@@ -26,25 +26,32 @@ def parse_time(text: str) -> tuple[int, int]:
     return hour, minute
 
 
-def build_plist(python: Path, root: Path, hour: int, minute: int, log_path: Path) -> bytes:
+def build_plist(python: Path, root: Path, hour: int, minute: int, log_path: Path,
+                weekdays_only: bool = False) -> bytes:
+    when = {"Hour": hour, "Minute": minute}
+    # launchd weekdays: 1 = Monday ... 5 = Friday. A list of dicts means "any of these".
+    interval = [{**when, "Weekday": d} for d in range(1, 6)] if weekdays_only else when
     return plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [str(python), "-m", "canvas_today", "--root", str(root)],
-        "StartCalendarInterval": {"Hour": hour, "Minute": minute},
+        "StartCalendarInterval": interval,
         "WorkingDirectory": str(root),
         "StandardOutPath": str(log_path),
         "StandardErrorPath": str(log_path),
         "RunAtLoad": False,
+        # Let the page server started by the run outlive the job.
+        "AbandonProcessGroup": True,
     })
 
 
-def install(root: Path, hour: int, minute: int, *, home: Path | None = None,
-            run=subprocess.run) -> Path:
+def install(root: Path, hour: int, minute: int, *, weekdays_only: bool = False,
+            home: Path | None = None, run=subprocess.run) -> Path:
     path = plist_path(home)
     log_path = root / "data" / "launchd.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)  # launchd will not create it
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(build_plist(Path(sys.executable), root, hour, minute, log_path))
+    path.write_bytes(build_plist(Path(sys.executable), root, hour, minute, log_path,
+                                       weekdays_only))
 
     domain = f"gui/{os.getuid()}"
     run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True)  # may not be loaded

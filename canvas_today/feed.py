@@ -30,6 +30,7 @@ class Item:
     url: str | None
     source: Literal["feed", "syllabus"]
     kind: Literal["assignment", "event"]
+    extended: bool = False  # due date moved by an `[[extension]]` in a course file
 
 
 def fetch_feed(url: str, cache_path: Path, timeout: int = 20,

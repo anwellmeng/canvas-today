@@ -33,6 +33,18 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(c.cache_path.parent, c.data_dir)
         self.assertEqual(c.done_path.parent, c.data_dir)
 
+    def test_port_default_and_override(self):
+        (self.root / "config.toml").write_text('feed_url = "https://x"\n')
+        self.assertEqual(load_config(self.root).port, 8787)
+        (self.root / "config.toml").write_text('feed_url = "https://x"\nport = 9001\n')
+        self.assertEqual(load_config(self.root).port, 9001)
+
+    def test_bad_port(self):
+        for bad in ("0", "70000", '"abc"'):
+            (self.root / "config.toml").write_text(f'feed_url = "https://x"\nport = {bad}\n')
+            with self.assertRaises(ConfigError, msg=bad):
+                load_config(self.root)
+
     def test_bad_timezone(self):
         (self.root / "config.toml").write_text('feed_url = "x"\ntimezone = "Nope/Zone"\n')
         with self.assertRaises(ConfigError):

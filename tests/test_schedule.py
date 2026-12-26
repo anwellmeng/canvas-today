@@ -32,6 +32,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(plist["StandardOutPath"], "/proj/data/launchd.log")
         self.assertEqual(plist["StandardErrorPath"], "/proj/data/launchd.log")
         self.assertIs(plist["RunAtLoad"], False)
+        self.assertIs(plist["AbandonProcessGroup"], True)
 
     def test_parse_time(self):
         self.assertEqual(schedule.parse_time("07:30"), (7, 30))

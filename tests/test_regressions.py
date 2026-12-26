@@ -103,3 +103,23 @@ class CourseFiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Extensions(unittest.TestCase):
+    def test_extension_moves_due_date_and_flags_item(self):
+        course = courses.Course("CS 1", "X", ("COMPSCI 1",), extensions=(
+            courses.Extension("Report", datetime(2026, 11, 11, 22, 0)),))
+        item = feed.Item("u", "Final Report", "FA26 COMPSCI 1 001",
+                         datetime(2026, 11, 9, 22, 0, tzinfo=TZ), False, None, "feed", "assignment")
+        out = courses.apply_extensions([classify.classify(item, [course])], TZ)[0]
+        self.assertEqual(out.item.due, datetime(2026, 11, 11, 22, 0, tzinfo=TZ))
+        self.assertTrue(out.item.extended)
+
+
+class WeekdaySchedule(unittest.TestCase):
+    def test_weekdays_only_plist(self):
+        import plistlib
+        from canvas_today import schedule
+        data = plistlib.loads(schedule.build_plist(
+            Path("/py"), Path("/r"), 10, 0, Path("/r/log"), weekdays_only=True))
+        self.assertEqual([d["Weekday"] for d in data["StartCalendarInterval"]], [1, 2, 3, 4, 5])

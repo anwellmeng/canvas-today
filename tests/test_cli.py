@@ -24,6 +24,10 @@ class CliTests(unittest.TestCase):
         patcher = mock.patch("canvas_today.cli.datetime")
         patcher.start().now.return_value = NOW
         self.addCleanup(patcher.stop)
+        # Never spawn a real server from a test.
+        patcher = mock.patch("canvas_today.cli.server.ensure_running", return_value=None)
+        self.ensure = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def run_cli(self, *args, root=None):
         out, err = io.StringIO(), io.StringIO()
@@ -46,6 +50,36 @@ class CliTests(unittest.TestCase):
             self.run_cli("--offline")
         opened.assert_called_once()
         self.assertTrue(opened.call_args.args[0].startswith("file://"))
+
+    def test_server_url_is_what_gets_opened(self):
+        self.ensure.return_value = "http://127.0.0.1:8787/"
+        with mock.patch("webbrowser.open") as opened:
+            code, out, _ = self.run_cli("--offline")
+        self.assertEqual(code, 0)
+        opened.assert_called_once_with("http://127.0.0.1:8787/")
+        self.assertNotIn("unavailable", out)
+
+    def test_falls_back_to_file_page_with_a_note(self):
+        with mock.patch("webbrowser.open") as opened:
+            _, out, _ = self.run_cli("--offline")
+        self.assertTrue(opened.call_args.args[0].startswith("file://"))
+        self.assertIn("port 8787", out)
+
+    def test_no_open_never_starts_the_server(self):
+        self.run_cli("--no-open", "--offline")
+        self.ensure.assert_not_called()
+
+    def test_open_browser_false_never_starts_the_server(self):
+        with (self.root / "config.toml").open("a") as f:
+            f.write("open_browser = false\n")
+        self.run_cli("--offline")
+        self.ensure.assert_not_called()
+
+    def test_serve_bind_failure_exits_2(self):
+        with mock.patch("canvas_today.cli.server.serve", side_effect=OSError("in use")):
+            code, _, err = self.run_cli("serve")
+        self.assertEqual(code, 2)
+        self.assertIn("in use", err)
 
     def test_open_browser_false_in_config_is_respected(self):
         with (self.root / "config.toml").open("a") as f:
@@ -104,7 +138,7 @@ class CliTests(unittest.TestCase):
         with mock.patch("canvas_today.cli.schedule.install", return_value=Path("/x/p.plist")) as ins:
             code, out, _ = self.run_cli("schedule", "--at", "07:30")
         self.assertEqual(code, 0)
-        ins.assert_called_once_with(self.root.resolve(), 7, 30)
+        ins.assert_called_once_with(self.root.resolve(), 7, 30, weekdays_only=False)
         self.assertIn("launchctl print", out)
         with mock.patch("canvas_today.cli.schedule.uninstall", return_value=True):
             code, out, _ = self.run_cli("unschedule")

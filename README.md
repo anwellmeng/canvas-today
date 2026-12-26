@@ -21,11 +21,13 @@ Optional: add `alias today="/path/to/canvas_tool/.venv/bin/today"` to your `~/.z
 | Command | What it does |
 | --- | --- |
 | `today` | Fetch the feed, build the page, open it in your browser |
-| `today done k3f9` | Mark an item finished (the 4-character id is shown on each row) |
+| `today done k3f9` | Mark an item finished from the terminal (the 4-character id is shown on each row) |
 | `today undo k3f9` | Un-mark it |
 | `today check` | List items that didn't match a course or category, and mistakes in course files |
-| `today schedule --at 10:00` | Open the page automatically every day at that time |
+| `today schedule --at 10:00` | Open the page automatically every day at that time (add `--weekdays` for Mon–Fri only) |
 | `today unschedule` | Stop the automatic run |
+
+On the page itself, tick the box on a row to mark it done. A toast at the bottom offers Undo for a few seconds.
 
 Two options go **before** the command name: `--no-open` (build the page without opening it) and `--offline` (use the last saved feed). Example: `today --offline check`.
 
@@ -43,7 +45,8 @@ Each row shows the course, the kind of item, when it is due, and its share of yo
 
 ## Good to know
 
-- **Canvas can't tell the tool what you've submitted.** Finished items stay listed until you run `today done <id>` or they pass their due date.
+- **Canvas can't tell the tool what you've submitted.** Finished items stay listed until you tick them (or run `today done <id>`) or they pass their due date.
+- **The page opens from `http://127.0.0.1:8787`.** `today` starts a small server on your machine that makes the tick-boxes work (it only accepts connections from this computer). It stops itself after 12 idle hours, and running `today` starts it again. If port 8787 is taken, set `port = 9000` (or any free port) in `config.toml`; `today` then falls back to the plain file and tells you ticking is unavailable. With `--no-open` no server is started.
 - **Things not in Canvas** (an exam listed only in the syllabus) go in an `[[event]]` block in the course file.
 - **Recurring noise** such as office hours can be hidden with `ignore_titles = ["Office Hours"]` in `config.toml`.
 - **Asleep at the scheduled time?** The page opens when the laptop next wakes. If it was shut down, run `today` by hand.
@@ -51,7 +54,3 @@ Each row shows the course, the kind of item, when it is due, and its share of yo
 - **New item not labelled right?** Run `today check`, then add a keyword to the matching category in the course file.
 
 Your feed URL, course files, syllabi and generated page all stay on your machine and are git-ignored.
-
-Things I want to add in future (no particular order):
-- Mark items done from the page itself (checkboxes) instead of the `today done <id>` command
-- An interactive front end to support that: a local web server, a menu bar app, or a browser extension, in place of the static HTML file
